@@ -93,6 +93,39 @@ func matchesSearch(_ query: String, title: String, app: String) -> Bool {
     }
 }
 
+/// Which screen the list opens on.
+enum ListScreen: String, CaseIterable {
+    case activeWindow, mouse
+    var label: String { self == .mouse ? "鼠标所在屏幕" : "激活窗口所在屏幕" }
+    static var current: ListScreen {
+        get { UserDefaults.standard.string(forKey: "listScreen").flatMap(ListScreen.init) ?? .activeWindow }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "listScreen") }
+    }
+
+    /// `focused` is the active window's id.
+    func find(focused: CGWindowID?) -> NSScreen? {
+        let screens = NSScreen.screens
+        switch self {
+        case .mouse:
+            let p = NSEvent.mouseLocation
+            return screens.first { NSMouseInRect(p, $0.frame, false) } ?? NSScreen.main
+        case .activeWindow:
+            guard let focused, let primary = screens.first,
+                  let info = (CGWindowListCopyWindowInfo(.optionIncludingWindow, focused) as? [[String: Any]])?.first,
+                  let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                  var r = CGRect(dictionaryRepresentation: bounds) else { return NSScreen.main }
+            r.origin.y = primary.frame.height - r.maxY   // window server: top-left based
+            return mostOverlapping(r, screens.map(\.frame)).map { screens[$0] } ?? NSScreen.main
+        }
+    }
+}
+
+func mostOverlapping(_ r: CGRect, _ frames: [CGRect]) -> Int? {
+    let areas = frames.map { f in let i = f.intersection(r); return i.isNull ? 0 : i.width * i.height }
+    guard let best = areas.max(), best > 0 else { return nil }
+    return areas.firstIndex(of: best)
+}
+
 /// Borderless panels refuse keyboard focus by default; the search field needs it.
 class KeyPanel: NSPanel {
     override var canBecomeKey: Bool { true }
@@ -122,6 +155,8 @@ final class Switcher: NSObject, NSTextFieldDelegate {
     /// The modifier has been down ever since search was opened; typed keys must ignore it.
     private var stillHolding = false
     private var searchTop: CGFloat = 0
+    /// Chosen when the list opens, so it doesn't jump between screens afterwards.
+    private var screen: NSScreen?
     private var timer: Timer?
     private var tap: CFMachPort?
 
@@ -307,6 +342,7 @@ final class Switcher: NSObject, NSTextFieldDelegate {
         store.refreshNow()
         guard !base.isEmpty else { return }
         active = true
+        screen = ListScreen.current.find(focused: store.focused)
         preview.begin()
         view.top = 0
         // Start on the previous window, wherever pinning has put it.
@@ -373,7 +409,7 @@ final class Switcher: NSObject, NSTextFieldDelegate {
     }
 
     private func layout() {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        guard let screen = screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
         let area = screen.visibleFrame
         let fit = Int((area.height * 0.85 - 2 * ListView.pad) / ListView.rowHeight)
         view.visibleRows = max(1, min(view.items.count, fit))

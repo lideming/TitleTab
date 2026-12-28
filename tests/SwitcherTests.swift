@@ -95,6 +95,13 @@ func testSwitcher() {
     check("other proportions are centered, not stretched",
           fitted(CGSize(width: 800, height: 400), in: area) == CGRect(x: 10, y: 70, width: 400, height: 200))
 
+    let screens = [CGRect(x: 0, y: 0, width: 1512, height: 982), CGRect(x: 1512, y: -183, width: 2560, height: 1440)]
+    check("list opens on the screen holding most of the window",
+          mostOverlapping(CGRect(x: 1400, y: 100, width: 800, height: 600), screens) == 1
+          && mostOverlapping(CGRect(x: 100, y: 100, width: 800, height: 600), screens) == 0
+          && mostOverlapping(CGRect(x: 9000, y: 0, width: 10, height: 10), screens) == nil)
+    check("every list screen setting resolves", ListScreen.allCases.allSatisfy { $0.find(focused: nil) != nil })
+
     var c = Shortcuts()
     check("trigger needs a modifier", c.setTrigger(tab, []) != nil)
     check("trigger can't take a list key", c.setTrigger(j, .maskAlternate) != nil)

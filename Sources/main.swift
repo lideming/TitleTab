@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let stateItem = NSMenuItem(title: "", action: #selector(openPermission), keyEquivalent: "")
     private let settingsItem = NSMenuItem(title: "设置快捷键…", action: #selector(showSettings), keyEquivalent: "")
     private let previewItem = NSMenuItem(title: "", action: #selector(togglePreview), keyEquivalent: "")
+    private let screenItem = NSMenuItem(title: "列表显示在", action: nil, keyEquivalent: "")
     private let loginItem = NSMenuItem(title: "登录时启动", action: #selector(toggleLogin), keyEquivalent: "")
     private var running = false
 
@@ -27,6 +28,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(settingsItem)
         menu.addItem(previewItem)
+        let screens = NSMenu()
+        for s in ListScreen.allCases {
+            let item = NSMenuItem(title: s.label, action: #selector(chooseScreen(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = s.rawValue
+            screens.addItem(item)
+        }
+        screenItem.submenu = screens
+        menu.addItem(screenItem)
         menu.addItem(loginItem)
         menu.addItem(NSMenuItem(title: "退出 TitleTab", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         statusItem.menu = menu
@@ -51,6 +61,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsItem.isEnabled = running   // recording keys needs the event tap
         previewItem.title = Preview.enabled && !Preview.allowed ? "预览所选窗口（等待录屏授权）" : "预览所选窗口"
         previewItem.state = Preview.enabled ? .on : .off
+        for item in screenItem.submenu!.items {
+            item.state = item.representedObject as? String == ListScreen.current.rawValue ? .on : .off
+        }
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
     }
 
@@ -59,6 +72,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openPermission() {
         // On macOS 27.3+ this is the "System & App Protection Override" page.
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+    }
+
+    @objc private func chooseScreen(_ item: NSMenuItem) {
+        if let s = (item.representedObject as? String).flatMap(ListScreen.init) { ListScreen.current = s }
     }
 
     @objc private func togglePreview() {
