@@ -8,6 +8,7 @@ private final class FakeStore: WindowStore {
     override func refreshNow() {}
     override func focus(_ w: Win) { log.append("focus \(w.title)") }
     override func close(_ w: Win) { log.append("close \(w.title)") }
+    override func minimize(_ w: Win) { log.append("minimize \(w.title)") }
     override func quit(_ w: Win) { log.append("quit \(w.title)") }
 }
 
@@ -56,8 +57,8 @@ func testSwitcher() {
     check("j/k move, release focuses", store.log == ["focus main.swift — TitleTab"] && !s.active)
 
     store.log = []
-    _ = press(tab); _ = press(13); _ = press(12); _ = press(53)
-    check("w closes, q quits, esc cancels", store.log == ["close Inbox", "quit Inbox"] && !s.active)
+    _ = press(tab); _ = press(46); _ = press(13); _ = press(12); _ = press(53)
+    check("m minimizes, w closes, q quits, esc cancels", store.log == ["minimize Inbox", "close Inbox", "quit Inbox"] && !s.active)
 
     store.log = []
     _ = press(tab); _ = press(sKey)
@@ -88,6 +89,11 @@ func testSwitcher() {
         ctx.fillPath()
         check("corner radius \(r) is read from the picture", abs(cornerRadius(of: ctx.makeImage()!) - CGFloat(r)) < 5)
     }
+
+    let area = CGRect(x: 10, y: 20, width: 400, height: 300)
+    check("matching picture fills the window", fitted(CGSize(width: 800, height: 601), in: area) == area)
+    check("other proportions are centered, not stretched",
+          fitted(CGSize(width: 800, height: 400), in: area) == CGRect(x: 10, y: 70, width: 400, height: 200))
 
     var c = Shortcuts()
     check("trigger needs a modifier", c.setTrigger(tab, []) != nil)

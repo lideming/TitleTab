@@ -224,6 +224,7 @@ final class Switcher: NSObject, NSTextFieldDelegate {
         case 36, 76: finish(commit: true)                         // return, enter
         case _ where repeating: break
         case keys.key(.search): startSearch()
+        case keys.key(.minimize): if let w = current { store.minimize(w) }
         case keys.key(.close): if let w = current { store.close(w) }
         case keys.key(.quit): if let w = current { store.quit(w) }
         default:
@@ -344,13 +345,10 @@ final class Switcher: NSObject, NSTextFieldDelegate {
     }
 
     private func updatePreview() {
-        /// Minimized, hidden and windowless rows have nothing on screen to show.
-        func id(_ i: Int) -> CGWindowID? {
-            guard view.items.indices.contains(i) else { return nil }
-            let w = view.items[i]
-            return w.isWindowless || w.minimized || w.app.isHidden ? nil : w.id
+        func window(_ i: Int) -> Win? {
+            view.items.indices.contains(i) && !view.items[i].isWindowless ? view.items[i] : nil
         }
-        preview.show(id(view.selected), next: [id(view.selected + 1), id(view.selected - 1)].compactMap { $0 })
+        preview.show(window(view.selected), next: [window(view.selected + 1), window(view.selected - 1)].compactMap { $0 })
     }
 
     private func step(_ d: Int, wrap: Bool) {

@@ -18,6 +18,8 @@ private enum Private {
     static let connection = sym("CGSMainConnectionID", (@convention(c) () -> Int32).self)
     static let spacesForWindows = sym("CGSCopySpacesForWindows",
         (@convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?).self)
+    static let captureWindows = sym("CGSHWCaptureWindowList",
+        (@convention(c) (Int32, UnsafePointer<CGWindowID>, Int32, UInt32) -> Unmanaged<CFArray>?).self)
     static let processForPID = sym("GetProcessForPID",
         (@convention(c) (pid_t, UnsafeMutableRawPointer) -> OSStatus).self)
     static let setFront = sym("_SLPSSetFrontProcessWithOptions",
@@ -30,6 +32,14 @@ private func isOnAnySpace(_ id: CGWindowID) -> Bool {
     guard let conn = Private.connection, let f = Private.spacesForWindows,
           let spaces = f(conn(), 7, [NSNumber(value: id)] as CFArray)?.takeRetainedValue() else { return false }
     return CFArrayGetCount(spaces) > 0
+}
+
+/// The window server keeps the last picture of minimized and hidden windows, which ScreenCaptureKit can't reach.
+func captureOffscreenWindow(_ id: CGWindowID) -> CGImage? {
+    guard let conn = Private.connection, let f = Private.captureWindows else { return nil }
+    var id = id
+    let options: UInt32 = 1 << 11 | 1 << 8   // ignore the clip shape, best resolution
+    return (f(conn(), &id, 1, options)?.takeRetainedValue() as? [CGImage])?.first
 }
 
 // MARK: - Accessibility helpers
@@ -45,6 +55,18 @@ private func element(_ e: AXUIElement, _ name: String) -> AXUIElement? {
     guard AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success,
           let v, CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
     return (v as! AXUIElement)
+}
+
+/// Top-left based, like the window server. Minimized windows report where they will be restored.
+private func frame(_ e: AXUIElement) -> CGRect {
+    var rect = CGRect.zero
+    var v: CFTypeRef?
+    if AXUIElementCopyAttributeValue(e, kAXPositionAttribute as CFString, &v) == .success, let v,
+       CFGetTypeID(v) == AXValueGetTypeID() { AXValueGetValue(v as! AXValue, .cgPoint, &rect.origin) }
+    v = nil
+    if AXUIElementCopyAttributeValue(e, kAXSizeAttribute as CFString, &v) == .success, let v,
+       CFGetTypeID(v) == AXValueGetTypeID() { AXValueGetValue(v as! AXValue, .cgSize, &rect.size) }
+    return rect
 }
 
 private func windowID(_ e: AXUIElement) -> CGWindowID? {
@@ -94,6 +116,8 @@ struct Win {
     let ax: AXUIElement
     let title: String
     let minimized: Bool
+    var frame = CGRect.zero   // only set for off-screen windows
+    var isOffscreen: Bool { minimized || app.isHidden }
 }
 
 class WindowStore {
@@ -254,7 +278,9 @@ class WindowStore {
             let wins = order.map { id -> Win in
                 let e = elements[id]!
                 let title: String = attr(e, kAXTitleAttribute) ?? ""
-                return Win(id: id, app: app, ax: e, title: title, minimized: attr(e, kAXMinimizedAttribute) ?? false)
+                let minimized = attr(e, kAXMinimizedAttribute) ?? false
+                return Win(id: id, app: app, ax: e, title: title, minimized: minimized,
+                           frame: minimized || app.isHidden ? frame(e) : .zero)
             }
             lock.lock(); results[i] = wins; lock.unlock()
         }
@@ -342,6 +368,17 @@ class WindowStore {
     func quit(_ w: Win) {
         // The list refreshes on the termination notification; Finder would just relaunch.
         if w.app.bundleIdentifier != "com.apple.finder" { w.app.terminate() }
+    }
+
+    /// Toggles: pressing again restores the window.
+    func minimize(_ w: Win) {
+        guard !w.isWindowless else { return }
+        actions.async {
+            AXUIElementSetAttributeValue(w.ax, kAXMinimizedAttribute as CFString, w.minimized ? kCFBooleanFalse : kCFBooleanTrue)
+            for delay in [0.0, 0.6] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { self.refresh() }
+            }
+        }
     }
 
     func close(_ w: Win) {

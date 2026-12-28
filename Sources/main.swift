@@ -103,11 +103,10 @@ if CommandLine.arguments.contains("--list") {
             func lap() -> Int { defer { began = Date() }; return Int(Date().timeIntervalSince(began) * 1000) }
             let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
             print("  window lookup: \(lap()) ms")
-            for w in store.windows where !w.isWindowless && !w.minimized && !w.app.isHidden {
-                guard let sc = content?.windows.first(where: { $0.windowID == w.id }) else { print("  not found"); continue }
+            for w in store.windows where !w.isWindowless {
                 _ = lap()
-                let image = try? await Preview.capture(sc)
-                print("  \(w.app.localizedName ?? "?"): \(image.map { "\($0.width)x\($0.height), corner \(Int(cornerRadius(of: $0))) px" } ?? "failed"), \(lap()) ms")
+                let image = await Preview.capture(w, content?.windows.first { $0.windowID == w.id })
+                print("  \(w.app.localizedName ?? "?")\(w.isOffscreen ? " (offscreen, restores to \(w.frame))" : ""): \(image.map { "\($0.width)x\($0.height), corner \(Int(cornerRadius(of: $0))) px" } ?? "failed"), \(lap()) ms")
             }
             exit(0)
         }

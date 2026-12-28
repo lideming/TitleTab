@@ -5,12 +5,13 @@ import Carbon.HIToolbox
 struct Shortcuts: Codable, Equatable {
     /// Keys used while the list is open.
     enum Action: String, Codable, CaseIterable {
-        case down, up, search, close, quit
+        case down, up, search, minimize, close, quit
         var label: String {
             switch self {
             case .down: "向下"
             case .up: "向上"
             case .search: "搜索"
+            case .minimize: "最小化 / 还原"
             case .close: "关闭窗口"
             case .quit: "退出 App"
             }
@@ -26,7 +27,7 @@ struct Shortcuts: Codable, Equatable {
     private var modifiers = CGEventFlags.maskCommand.rawValue
     private(set) var trigger: Int64 = 48   // tab
     private var keys: [String: Int64] = [:]
-    private static let defaults: [Action: Int64] = [.down: 38, .up: 40, .search: 1, .close: 13, .quit: 12]   // J K S W Q
+    private static let defaults: [Action: Int64] = [.down: 38, .up: 40, .search: 1, .minimize: 46, .close: 13, .quit: 12]   // J K S M W Q
 
     /// Modifiers held to keep the list open. Shift is not one of them: it reverses.
     var hold: CGEventFlags { CGEventFlags(rawValue: modifiers) }
