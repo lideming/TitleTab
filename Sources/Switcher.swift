@@ -109,6 +109,7 @@ final class Switcher: NSObject, NSTextFieldDelegate {
     private let store: WindowStore
     private let pins = PinStore()
     private let panel: NSPanel
+    private let preview: Preview
     let view = ListView()
     let field = NSTextField()
     /// While set, receives the next key presses instead of the switcher (settings window).
@@ -127,6 +128,7 @@ final class Switcher: NSObject, NSTextFieldDelegate {
     init(store: WindowStore, panel: KeyPanel = KeyPanel(level: .popUpMenu)) {
         self.store = store
         self.panel = panel
+        preview = Preview(below: panel.level)
         super.init()
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.isOpaque = false
@@ -304,6 +306,7 @@ final class Switcher: NSObject, NSTextFieldDelegate {
         store.refreshNow()
         guard !base.isEmpty else { return }
         active = true
+        preview.begin()
         view.top = 0
         // Start on the previous window, wherever pinning has put it.
         let previous = base[base[0].id == store.focused && base.count > 1 ? 1 : 0].id
@@ -329,6 +332,7 @@ final class Switcher: NSObject, NSTextFieldDelegate {
         timer?.invalidate()
         panel.orderOut(nil)
         field.isHidden = true
+        preview.end(delay: commit ? 0.1 : 0)
         if commit, let w = current { store.focus(w) }
     }
 
@@ -336,6 +340,17 @@ final class Switcher: NSObject, NSTextFieldDelegate {
         guard active, i != view.selected else { return }
         view.selected = i
         view.needsDisplay = true
+        if panel.isVisible { updatePreview() }
+    }
+
+    private func updatePreview() {
+        /// Minimized, hidden and windowless rows have nothing on screen to show.
+        func id(_ i: Int) -> CGWindowID? {
+            guard view.items.indices.contains(i) else { return nil }
+            let w = view.items[i]
+            return w.isWindowless || w.minimized || w.app.isHidden ? nil : w.id
+        }
+        preview.show(id(view.selected), next: [id(view.selected + 1), id(view.selected - 1)].compactMap { $0 })
     }
 
     private func step(_ d: Int, wrap: Bool) {
@@ -372,6 +387,7 @@ final class Switcher: NSObject, NSTextFieldDelegate {
         panel.setFrame(NSRect(x: area.midX - size.width / 2, y: y, width: size.width, height: height), display: true)
         view.frame = NSRect(origin: .zero, size: size)
         field.frame = NSRect(x: 36, y: size.height - 2, width: size.width - 60, height: 26)
+        updatePreview()
         view.needsDisplay = true
     }
 }

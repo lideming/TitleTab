@@ -81,6 +81,14 @@ func testSwitcher() {
     _ = press(sKey); command(#selector(NSResponder.cancelOperation(_:)))
     check("esc leaves search", !s.active)
 
+    for r in [0, 20, 52] {
+        let ctx = CGContext(data: nil, width: 400, height: 300, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: 400, height: 300), cornerWidth: CGFloat(r), cornerHeight: CGFloat(r), transform: nil))
+        ctx.fillPath()
+        check("corner radius \(r) is read from the picture", abs(cornerRadius(of: ctx.makeImage()!) - CGFloat(r)) < 5)
+    }
+
     var c = Shortcuts()
     check("trigger needs a modifier", c.setTrigger(tab, []) != nil)
     check("trigger can't take a list key", c.setTrigger(j, .maskAlternate) != nil)

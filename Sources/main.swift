@@ -1,4 +1,5 @@
 import AppKit
+import ScreenCaptureKit
 import ServiceManagement
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -6,8 +7,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var switcher = Switcher(store: store)
     private lazy var settings = SettingsWindow(switcher: switcher)
     private var statusItem: NSStatusItem!
-    private let stateItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let stateItem = NSMenuItem(title: "", action: #selector(openPermission), keyEquivalent: "")
     private let settingsItem = NSMenuItem(title: "设置快捷键…", action: #selector(showSettings), keyEquivalent: "")
+    private let previewItem = NSMenuItem(title: "", action: #selector(togglePreview), keyEquivalent: "")
     private let loginItem = NSMenuItem(title: "登录时启动", action: #selector(toggleLogin), keyEquivalent: "")
     private var running = false
 
@@ -17,12 +19,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
         menu.autoenablesItems = false
-        stateItem.isEnabled = false
+        stateItem.target = self
         settingsItem.target = self
+        previewItem.target = self
         loginItem.target = self
         menu.addItem(stateItem)
         menu.addItem(.separator())
         menu.addItem(settingsItem)
+        menu.addItem(previewItem)
         menu.addItem(loginItem)
         menu.addItem(NSMenuItem(title: "退出 TitleTab", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         statusItem.menu = menu
@@ -42,12 +46,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuWillOpen(_ menu: NSMenu) {
-        stateItem.title = running ? "\(Shortcuts.current.triggerName) 切换窗口" : "等待系统授权…"
+        stateItem.title = running ? "\(Shortcuts.current.triggerName) 切换窗口" : "等待授权，点这里打开设置…"
+        stateItem.isEnabled = !running
         settingsItem.isEnabled = running   // recording keys needs the event tap
+        previewItem.title = Preview.enabled && !Preview.allowed ? "预览所选窗口（等待录屏授权）" : "预览所选窗口"
+        previewItem.state = Preview.enabled ? .on : .off
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
     }
 
     @objc private func showSettings() { settings.show() }
+
+    @objc private func openPermission() {
+        // On macOS 27.3+ this is the "System & App Protection Override" page.
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+    }
+
+    @objc private func togglePreview() {
+        Preview.enabled.toggle()
+        guard Preview.enabled, !Preview.allowed, !CGRequestScreenCaptureAccess() else { return }
+        let alert = NSAlert()
+        alert.messageText = "预览窗口需要录屏权限"
+        alert.informativeText = "在「系统设置 > 隐私与安全性」的录屏页面允许 TitleTab，然后退出并重新打开它。画面只用于预览，列表关闭后即丢弃。"
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
 
     @objc private func toggleLogin() {
         do {
@@ -59,6 +81,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
 let app = NSApplication.shared
 
+// For install.sh.
+if CommandLine.arguments.contains("--trusted") {
+    print(AXIsProcessTrusted())
+    exit(0)
+}
+
 // Diagnostic: per-app window counts, no titles.
 if CommandLine.arguments.contains("--list") {
     print("accessibility:", AXIsProcessTrusted())
@@ -68,7 +96,21 @@ if CommandLine.arguments.contains("--list") {
         for (name, w) in Dictionary(grouping: store.windows, by: { $0.app.localizedName ?? "?" }).sorted(by: { $0.key < $1.key }) {
             print("\(name): \(w.filter { !$0.isWindowless }.count) (titled \(w.filter { !$0.title.isEmpty }.count), minimized \(w.filter(\.minimized).count))")
         }
-        exit(0)
+        print("screen capture allowed:", Preview.allowed)
+        guard Preview.allowed else { exit(0) }
+        Task { @MainActor in
+            var began = Date()
+            func lap() -> Int { defer { began = Date() }; return Int(Date().timeIntervalSince(began) * 1000) }
+            let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+            print("  window lookup: \(lap()) ms")
+            for w in store.windows where !w.isWindowless && !w.minimized && !w.app.isHidden {
+                guard let sc = content?.windows.first(where: { $0.windowID == w.id }) else { print("  not found"); continue }
+                _ = lap()
+                let image = try? await Preview.capture(sc)
+                print("  \(w.app.localizedName ?? "?"): \(image.map { "\($0.width)x\($0.height), corner \(Int(cornerRadius(of: $0))) px" } ?? "failed"), \(lap()) ms")
+            }
+            exit(0)
+        }
     }
     store.refreshNow()
     RunLoop.main.run()

@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 ./build.sh
-ZIP=build/TitleTab-$(plutil -extract CFBundleShortVersionString raw build/TitleTab.app/Contents/Info.plist).zip
+ZIP=build/TitleTab.zip   # fixed name: install.sh downloads the latest release by it
 rm -rf build/TitleTab "$ZIP"
 mkdir build/TitleTab
 ditto --norsrc --noextattr build/TitleTab.app build/TitleTab/TitleTab.app
