@@ -1,0 +1,99 @@
+import AppKit
+
+/// Drives the switcher with synthetic events and fake windows; nothing appears on screen.
+private final class FakeStore: WindowStore {
+    var list: [Win] = []
+    var log: [String] = []
+    override func sorted() -> [Win] { list }
+    override func refreshNow() {}
+    override func focus(_ w: Win) { log.append("focus \(w.title)") }
+    override func close(_ w: Win) { log.append("close \(w.title)") }
+    override func quit(_ w: Win) { log.append("quit \(w.title)") }
+}
+
+private final class HiddenPanel: KeyPanel {
+    override func orderFrontRegardless() {}
+    override func makeKeyAndOrderFront(_ sender: Any?) {}
+}
+
+func testSwitcher() {
+    _ = NSApplication.shared
+    let store = FakeStore()
+    store.list = ["Inbox", "main.swift — TitleTab", "周报 2026", "README"].enumerated().map { i, t in
+        Win(id: CGWindowID(i + 1), app: .current, ax: AXUIElementCreateApplication(getpid()), title: t, minimized: false)
+    }
+    let panel = HiddenPanel(level: .popUpMenu)
+    let s = Switcher(store: store, panel: panel)
+    /// For eyeballing the layout: build/<name>.png
+    func snapshot(_ name: String) {
+        let v = panel.contentView!
+        v.appearance = NSAppearance(named: .darkAqua)
+        guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+        v.cacheDisplay(in: v.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "build/\(name).png"))
+    }
+    func press(_ key: Int64, _ flags: CGEventFlags = .maskCommand) -> (swallowed: Bool, flags: CGEventFlags) {
+        let e = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: true)!
+        e.flags = flags
+        return (s.handle(.keyDown, e), e.flags)
+    }
+    func release() {
+        let e = CGEvent(source: nil)!
+        e.flags = []
+        _ = s.handle(.flagsChanged, e)
+    }
+    func type(_ text: String) {
+        s.field.stringValue = text
+        s.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+    }
+    func command(_ c: Selector) { _ = s.control(s.field, textView: NSTextView(), doCommandBy: c) }
+    let tab: Int64 = 48, j: Int64 = 38, k: Int64 = 40, sKey: Int64 = 1, a: Int64 = 0
+    Shortcuts.current = Shortcuts()
+
+    check("plain tab passes through", !press(tab, []).swallowed && !s.active)
+    check("⌘⌥Tab is not the trigger", !press(tab, [.maskCommand, .maskAlternate]).swallowed)
+    _ = press(tab); _ = press(j); _ = press(j); _ = press(k); release()
+    check("j/k move, release focuses", store.log == ["focus main.swift — TitleTab"] && !s.active)
+
+    store.log = []
+    _ = press(tab); _ = press(13); _ = press(12); _ = press(53)
+    check("w closes, q quits, esc cancels", store.log == ["close Inbox", "quit Inbox"] && !s.active)
+
+    store.log = []
+    _ = press(tab); _ = press(sKey)
+    let typed = press(a)
+    check("typing with ⌘ still down becomes plain text", s.searching && !typed.swallowed && !typed.flags.contains(.maskCommand))
+    release()
+    check("search survives releasing ⌘", s.active && s.searching && store.log.isEmpty)
+    check("later ⌘ shortcuts are left alone", press(a).flags.contains(.maskCommand))
+    type("i")
+    snapshot("search")
+    check("panel is borderless and the search field fits", panel.styleMask == [.borderless, .nonactivatingPanel]
+          && panel.contentView!.bounds.contains(s.field.frame))
+    type("title MAIN")
+    check("search matches all words", s.view.items.map(\.title) == ["main.swift — TitleTab"])
+    type("zzz"); command(#selector(NSResponder.insertNewline(_:)))
+    check("return with no results does nothing", s.active && s.view.items.isEmpty)
+    type("周报"); command(#selector(NSResponder.insertNewline(_:)))
+    check("return focuses the result", store.log == ["focus 周报 2026"] && !s.active)
+    _ = press(tab)
+    check("next open shows everything", s.view.items.count == 4 && !s.searching)
+    _ = press(sKey); command(#selector(NSResponder.cancelOperation(_:)))
+    check("esc leaves search", !s.active)
+
+    var c = Shortcuts()
+    check("trigger needs a modifier", c.setTrigger(tab, []) != nil)
+    check("trigger can't take a list key", c.setTrigger(j, .maskAlternate) != nil)
+    check("duplicate and fixed keys are refused", c.set(.up, j) != nil && c.set(.up, 18) != nil && c.set(.up, tab) != nil)
+    check("valid changes are accepted", c.setTrigger(49, .maskAlternate) == nil && c.set(.down, 45) == nil)
+    Shortcuts.current = c
+    check("custom trigger replaces the default", !press(tab).swallowed && press(49, .maskAlternate).swallowed && s.active)
+    _ = press(45, .maskAlternate); store.log = []; release()
+    check("custom list key works", store.log == ["focus main.swift — TitleTab"])
+    let saved = try? JSONDecoder().decode(Shortcuts.self, from: JSONEncoder().encode(c))
+    check("shortcuts survive saving", saved == c && c.triggerName == "⌥空格")
+    var got: Int64?
+    s.recorder = { key, _ in got = key }
+    check("recorder takes keys first", press(tab).swallowed && got == tab && !s.active)
+    UserDefaults.standard.removeObject(forKey: "shortcuts")
+}
