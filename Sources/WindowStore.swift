@@ -120,6 +120,10 @@ struct Win {
     var isOffscreen: Bool { minimized || app.isHidden }
 }
 
+func eligibleApps(_ apps: [NSRunningApplication], excluding pid: pid_t) -> [NSRunningApplication] {
+    apps.filter { $0.activationPolicy == .regular && $0.processIdentifier != pid && !$0.isTerminated }
+}
+
 class WindowStore {
     /// Main thread only.
     private(set) var windows: [Win] = []
@@ -197,10 +201,8 @@ class WindowStore {
     func refreshNow() {
         refreshPending = false
         let me = getpid()
-        let apps = NSWorkspace.shared.runningApplications.filter {
-            $0.activationPolicy != .prohibited && $0.processIdentifier != me && !$0.isTerminated
-        }
-        observe(apps.filter { $0.activationPolicy == .regular })
+        let apps = eligibleApps(NSWorkspace.shared.runningApplications, excluding: me)
+        observe(apps)
         queue.async {
             let list = self.collect(apps)
             DispatchQueue.main.async {

@@ -17,6 +17,18 @@ private final class HiddenPanel: KeyPanel {
     override func makeKeyAndOrderFront(_ sender: Any?) {}
 }
 
+func testEligibleApps() {
+    let me = getpid()
+    let running = NSWorkspace.shared.runningApplications
+    let filtered = eligibleApps(running, excluding: me)
+    check("eligible apps keep only regular apps other than TitleTab",
+          filtered.allSatisfy { $0.activationPolicy == .regular && $0.processIdentifier != me && !$0.isTerminated })
+    let regularCount = running.filter { $0.activationPolicy == .regular && $0.processIdentifier != me && !$0.isTerminated }.count
+    check("eligible apps match the regular-app count", filtered.count == regularCount)
+    check("accessory Stats is excluded by activationPolicy",
+          !filtered.contains { $0.bundleIdentifier == "eu.exelban.Stats" })
+}
+
 func testSwitcher() {
     _ = NSApplication.shared
     let store = FakeStore()
