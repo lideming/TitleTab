@@ -28,9 +28,10 @@ private enum Private {
         (@convention(c) (UnsafeMutableRawPointer, UnsafeMutablePointer<UInt8>) -> CGError).self)
 }
 
-private func isOnAnySpace(_ id: CGWindowID) -> Bool {
+/// `othersOnly` leaves out the Spaces currently showing.
+private func isOnSpace(_ id: CGWindowID, othersOnly: Bool) -> Bool {
     guard let conn = Private.connection, let f = Private.spacesForWindows,
-          let spaces = f(conn(), 7, [NSNumber(value: id)] as CFArray)?.takeRetainedValue() else { return false }
+          let spaces = f(conn(), othersOnly ? 6 : 7, [NSNumber(value: id)] as CFArray)?.takeRetainedValue() else { return false }
     return CFArrayGetCount(spaces) > 0
 }
 
@@ -98,6 +99,17 @@ private func probeWindows(pid: pid_t, wanted: Set<CGWindowID>) -> [CGWindowID: A
         if Date() > deadline { break }
     }
     return found
+}
+
+private func isOnScreen(_ id: CGWindowID) -> Bool {
+    let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]]
+    return info?.first?[kCGWindowIsOnscreen as String] as? Bool ?? false
+}
+
+/// Moves the rank of replaced ids to their replacement, keeping the most recent one.
+func replacing(_ recent: [CGWindowID], _ map: [CGWindowID: CGWindowID]) -> [CGWindowID] {
+    var seen = Set<CGWindowID>()
+    return recent.map { map[$0] ?? $0 }.filter { seen.insert($0).inserted }
 }
 
 // MARK: - Window list
@@ -204,8 +216,17 @@ class WindowStore {
         queue.async {
             let list = self.collect(apps)
             DispatchQueue.main.async {
+                let old = self.windows
                 self.windows = list
                 let ids = Set(list.map(\.id))
+                // An app that closed its last window keeps its place in the order.
+                let windowless = Set(list.filter(\.isWindowless).map(\.id))
+                var gone: [CGWindowID: CGWindowID] = [:]
+                for w in old where !ids.contains(w.id) && windowless.contains(Win.appID(w.app.processIdentifier)) {
+                    gone[w.id] = Win.appID(w.app.processIdentifier)
+                }
+                self.recent = replacing(self.recent, gone)
+                self.focused = self.focused.map { gone[$0] ?? $0 }
                 self.recent.removeAll { !ids.contains($0) && $0 != self.focused }
                 self.onChange?()
             }
@@ -259,8 +280,10 @@ class WindowStore {
                 elements[id] = e
                 order.append(id)
             }
-            // Background native tabs and closed-but-retained windows belong to no Space.
-            let elsewhere = (cgIDs[pid] ?? []).subtracting(seen).filter { isOnAnySpace($0) }
+            // Background native tabs and most closed windows belong to no Space. Some apps (WeChat) keep
+            // closed ones on theirs, but kAXWindows would list a real window of the current Space.
+            let othersOnly = !app.isHidden
+            let elsewhere = (cgIDs[pid] ?? []).subtracting(seen).filter { isOnSpace($0, othersOnly: othersOnly) }
             var missing = Set<CGWindowID>()
             for id in elsewhere.sorted() {
                 if let e = known[id] {
@@ -335,15 +358,15 @@ class WindowStore {
     func focus(_ w: Win) {
         bump(w.id)
         focused = w.id
-        if w.isWindowless {   // like a Dock click: activates and lets the app reopen a window
-            if let url = w.app.bundleURL {
-                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
-            } else {
-                w.app.activate()
-            }
-            return
-        }
+        if w.isWindowless { return reopen(w.app) }
         actions.async {
+            if self.isClosed(w) { return self.reopen(w.app) }
+            // A window closed on another Space can't be told apart beforehand.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                guard self.focused == w.id, !w.app.isTerminated, !isOnScreen(w.id),
+                      NSWorkspace.shared.frontmostApplication?.processIdentifier == w.app.processIdentifier else { return }
+                self.reopen(w.app)
+            }
             if w.app.isHidden { w.app.unhide() }
             if w.minimized { AXUIElementSetAttributeValue(w.ax, kAXMinimizedAttribute as CFString, kCFBooleanFalse) }
             var psn = [UInt32](repeating: 0, count: 2)
@@ -363,6 +386,27 @@ class WindowStore {
             }
             AXUIElementPerformAction(w.ax, kAXRaiseAction as CFString)
         }
+    }
+
+    /// Like a Dock click: activates and lets the app reopen a window.
+    private func reopen(_ app: NSRunningApplication) {
+        if let url = app.bundleURL {
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+        } else {
+            app.activate()
+        }
+        // The system doesn't always grant the activation above.
+        var psn = [UInt32](repeating: 0, count: 2)
+        if let getPSN = Private.processForPID, let setFront = Private.setFront, getPSN(app.processIdentifier, &psn) == noErr {
+            _ = setFront(&psn, 0, 0x100)
+        }
+    }
+
+    /// The list can be older than the last close, which sends no notification.
+    private func isClosed(_ w: Win) -> Bool {
+        guard !w.app.isHidden, !isOnSpace(w.id, othersOnly: true),
+              let list: [AXUIElement] = attr(AXUIElementCreateApplication(w.app.processIdentifier), kAXWindowsAttribute) else { return false }
+        return !list.contains { windowID($0) == w.id }
     }
 
     func quit(_ w: Win) {
