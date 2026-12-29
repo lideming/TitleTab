@@ -26,5 +26,6 @@ check("never matches another app",
 let two = resolvePins([1: pin("gone"), 2: pin("x")], [win(3, "x"), win(4, "y")])
 check("a guess does not steal a better match", two[2]?.id == 3 && two[1]?.id == 4)
 check("two slots never share a window", resolvePins([1: pin("a"), 2: pin("b")], [win(3, "x")]).count == 1)
+testEligibleApps()
 testSwitcher()
 exit(failures == 0 ? 0 : 1)
