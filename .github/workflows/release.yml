@@ -1,0 +1,48 @@
+# Push a tag like v1.5 to test, sign and publish that version.
+# Running it by hand does the same without publishing.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the tag matches the version
+        if: github.ref_type == 'tag'
+        run: grep -qF "<key>CFBundleShortVersionString</key><string>${GITHUB_REF_NAME#v}</string>" build.sh
+      - run: ./test.sh
+      - name: Import the signing certificate
+        env:
+          P12_BASE64: ${{ secrets.SIGNING_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.SIGNING_P12_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          PASS=$(uuidgen)
+          security create-keychain -p "$PASS" "$KEYCHAIN"
+          security set-keychain-settings "$KEYCHAIN"
+          security unlock-keychain -p "$PASS" "$KEYCHAIN"
+          printf %s "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          security import "$RUNNER_TEMP/signing.p12" -k "$KEYCHAIN" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/signing.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$PASS" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+      - run: ./package.sh
+      - name: Check the signature the way install.sh does
+        run: |
+          CERT=$(sed -n 's/^ *local cert=//p' install.sh)
+          codesign --verify --strict -R="identifier \"local.titletab\" and certificate leaf = H\"$CERT\"" build/TitleTab/TitleTab.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TitleTab
+          path: build/TitleTab.zip
+      - name: Publish
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" build/TitleTab.zip --verify-tag --title "TitleTab ${GITHUB_REF_NAME#v}" --generate-notes

@@ -7,7 +7,7 @@ set -euo pipefail
 main() {
   local url=${TITLETAB_URL:-https://github.com/lideming/TitleTab/releases/latest/download/TitleTab.zip}
   # Certificate that signs the releases; forks need their own.
-  local cert=09794395a829290075d2406c6474a2218aaf3e9a
+  local cert=ebe779f3f5f28eccd88c5ae1d97d7ee9883d9214
   local major minor dir app
   IFS=. read -r major minor _ <<< "$(sw_vers -productVersion).0"
   [ "$major" -ge 14 ] || { echo "需要 macOS 14 及以上"; exit 1; }
@@ -26,6 +26,14 @@ main() {
   ditto -x -k "$tmp/t.zip" "$tmp"
   codesign --verify --strict -R="identifier \"local.titletab\" and certificate leaf = H\"$cert\"" "$tmp/TitleTab/TitleTab.app" \
     || { echo "签名校验失败，没有安装"; exit 1; }
+
+  # Permissions granted to a copy signed with another certificate no longer count, but would
+  # still show as allowed. Clear TitleTab's own entries so they can be granted again.
+  if [ -d "$app" ] && ! codesign --verify -R="certificate leaf = H\"$cert\"" "$app" 2>/dev/null; then
+    echo "签名证书已更换，需要重新授权一次（预览用的录屏权限也是）"
+    tccutil reset Accessibility local.titletab >/dev/null 2>&1 || true
+    tccutil reset ScreenCapture local.titletab >/dev/null 2>&1 || true
+  fi
 
   mkdir -p "$dir"
   pkill -f "$app/Contents/MacOS/TitleTab" && sleep 1 || true

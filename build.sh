@@ -18,14 +18,18 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
 <key>CFBundleName</key><string>TitleTab</string>
 <key>CFBundleExecutable</key><string>TitleTab</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.4.1</string>
-<key>CFBundleVersion</key><string>7</string>
+<key>CFBundleShortVersionString</key><string>1.5</string>
+<key>CFBundleVersion</key><string>8</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 </dict></plist>
 EOF
 # A fixed certificate keeps the macOS permission across rebuilds; ad-hoc signing does not.
-ID="TitleTab Local Signing"
-security find-certificate -c "$ID" >/dev/null 2>&1 || { echo "warning: no '$ID' certificate, signing ad-hoc"; ID=-; }
+# "TitleTab Release" signs the releases; "TitleTab Local Signing" is for your own builds.
+ID=-
+for name in "TitleTab Release" "TitleTab Local Signing"; do
+  if security find-certificate -c "$name" >/dev/null 2>&1; then ID=$name; break; fi
+done
+[ "$ID" != - ] || echo "warning: no signing certificate, signing ad-hoc"
 codesign --force --sign "$ID" "$APP"
 echo "built $APP"
