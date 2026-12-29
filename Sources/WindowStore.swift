@@ -112,6 +112,11 @@ func replacing(_ recent: [CGWindowID], _ map: [CGWindowID: CGWindowID]) -> [CGWi
     return recent.map { map[$0] ?? $0 }.filter { seen.insert($0).inserted }
 }
 
+/// kAXWindows lists every native tab of a minimized window; only the selected one belongs to a Space.
+func backgroundTabs(offscreen: [CGWindowID], onSpace: Set<CGWindowID>) -> Set<CGWindowID> {
+    onSpace.isEmpty ? [] : Set(offscreen).subtracting(onSpace)   // empty: Spaces can't be read, keep all
+}
+
 // MARK: - Window list
 
 /// A window, or a running app without any (then `id` is synthetic and `ax` is the app).
@@ -307,7 +312,9 @@ class WindowStore {
                 return Win(id: id, app: app, ax: e, title: title, minimized: minimized,
                            frame: minimized || app.isHidden ? frame(e) : .zero)
             }
-            lock.lock(); results[i] = wins; lock.unlock()
+            let tabs = backgroundTabs(offscreen: wins.filter(\.isOffscreen).map(\.id),
+                                      onSpace: Set(order.filter { isOnSpace($0, othersOnly: false) }))
+            lock.lock(); results[i] = wins.filter { !tabs.contains($0.id) }; lock.unlock()
         }
         for id in failed { probeFailures[id, default: 0] += 1 }
         let all = results.flatMap { $0 }

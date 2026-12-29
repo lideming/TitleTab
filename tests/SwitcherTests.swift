@@ -114,6 +114,8 @@ func testSwitcher() {
           && mostOverlapping(CGRect(x: 9000, y: 0, width: 10, height: 10), screens) == nil)
     check("every list screen setting resolves", ListScreen.allCases.allSatisfy { $0.find(focused: nil) != nil })
 
+    check("a minimized window with tabs is one row", backgroundTabs(offscreen: [82, 81, 80], onSpace: [82, 90]) == [81, 80])
+    check("nothing is dropped when Spaces can't be read", backgroundTabs(offscreen: [82, 81], onSpace: []).isEmpty)
     check("app keeps its rank after closing its windows", replacing([5, 7, 6, 8], [7: 99, 8: 99]) == [5, 99, 6])
 
     var c = Shortcuts()
