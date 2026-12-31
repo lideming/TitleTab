@@ -118,6 +118,25 @@ func testSwitcher() {
     check("nothing is dropped when Spaces can't be read", backgroundTabs(offscreen: [82, 81], onSpace: []).isEmpty)
     check("app keeps its rank after closing its windows", replacing([5, 7, 6, 8], [7: 99, 8: 99]) == [5, 99, 6])
 
+    // Worst case: the glass itself is fully white in dark mode, fully black in light mode.
+    for (name, glass) in [(NSAppearance.Name.darkAqua, 1.0), (.aqua, 0.0)] {
+        var ratio = 0.0
+        NSAppearance(named: name)!.performAsCurrentDrawingAppearance {
+            func over(_ c: NSColor, _ below: [Double]) -> [Double] {
+                let c = c.usingColorSpace(.sRGB)!, a = Double(c.alphaComponent)
+                return zip([c.redComponent, c.greenComponent, c.blueComponent], below).map { Double($0) * a + $1 * (1 - a) }
+            }
+            func luminance(_ c: [Double]) -> Double {
+                let l = c.map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+                return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]
+            }
+            let back = over(ListBacking.color, [glass, glass, glass])
+            let a = luminance(back), b = luminance(over(ListView.secondary, back))
+            ratio = (max(a, b) + 0.05) / (min(a, b) + 0.05)
+        }
+        check("gray text stays readable on any background, \(name.rawValue): \(String(format: "%.1f", ratio))", ratio >= 4)
+    }
+
     var c = Shortcuts()
     check("trigger needs a modifier", c.setTrigger(tab, []) != nil)
     check("trigger can't take a list key", c.setTrigger(j, .maskAlternate) != nil)

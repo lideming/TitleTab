@@ -2,8 +2,20 @@ import AppKit
 
 // MARK: - List view
 
+/// Limits how much of what's behind the glass shows through: a white window behind the dark
+/// list (or the reverse) would otherwise turn it the same gray as the secondary text.
+final class ListBacking: NSView {
+    static var color: NSColor { .windowBackgroundColor.withAlphaComponent(0.8) }
+    override func draw(_ dirty: NSRect) {
+        Self.color.setFill()
+        bounds.fill()
+    }
+}
+
 final class ListView: NSView {
     static let rowHeight: CGFloat = 34, pad: CGFloat = 10
+    /// Stronger than secondaryLabelColor. Computed, so it follows the current appearance.
+    static var secondary: NSColor { .labelColor.withAlphaComponent(0.7) }
     var items: [Win] = []
     var selected = 0
     var top = 0
@@ -38,7 +50,7 @@ final class ListView: NSView {
 
         if items.isEmpty {
             NSAttributedString(string: "没有匹配的窗口", attributes: [
-                .font: NSFont.systemFont(ofSize: 15), .foregroundColor: NSColor.secondaryLabelColor
+                .font: NSFont.systemFont(ofSize: 15), .foregroundColor: Self.secondary
             ]).draw(at: NSPoint(x: Self.pad + 26, y: Self.pad + 7))
         }
         let para = NSMutableParagraphStyle()
@@ -58,7 +70,7 @@ final class ListView: NSView {
                 let color = sel ? NSColor.white : .labelColor
                 NSAttributedString(string: "\(slot)", attributes: [
                     .font: NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .bold),
-                    .foregroundColor: color.withAlphaComponent(exact ? 1 : 0.4)
+                    .foregroundColor: color.withAlphaComponent(exact ? 1 : 0.55)
                 ]).draw(at: NSPoint(x: r.minX + 8, y: r.minY + 8))
             }
             w.app.icon?.draw(in: NSRect(x: r.minX + 26, y: r.minY + 5, width: 24, height: 24), from: .zero,
@@ -67,12 +79,12 @@ final class ListView: NSView {
             let name = w.app.localizedName ?? ""
             let text = NSMutableAttributedString(string: w.title.isEmpty ? name : w.title, attributes: [
                 .font: NSFont.systemFont(ofSize: 15),
-                .foregroundColor: sel ? NSColor.white : dim ? .secondaryLabelColor : .labelColor])
+                .foregroundColor: sel ? NSColor.white : dim ? Self.secondary : .labelColor])
             var note = w.title.isEmpty || w.title == name ? "" : name
             if dim { note += (note.isEmpty ? "" : " · ") + state }
             let side = NSAttributedString(string: note, attributes: [
                 .font: NSFont.systemFont(ofSize: 12),
-                .foregroundColor: sel ? NSColor.white.withAlphaComponent(0.8) : .secondaryLabelColor])
+                .foregroundColor: sel ? NSColor.white.withAlphaComponent(0.8) : Self.secondary])
             let sideW = min(ceil(side.size().width), 180)
             side.draw(with: NSRect(x: r.maxX - sideW - 10, y: r.minY + 10, width: sideW + 1, height: 16),
                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
@@ -184,6 +196,9 @@ final class Switcher: NSObject, NSTextFieldDelegate {
         field.cell?.isScrollable = true
         field.isHidden = true
         field.delegate = self
+        let backing = ListBacking(frame: bg.bounds)
+        backing.autoresizingMask = [.width, .height]
+        bg.addSubview(backing)
         bg.addSubview(view)
         bg.addSubview(field)
         NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: nil) { [weak self] _ in
